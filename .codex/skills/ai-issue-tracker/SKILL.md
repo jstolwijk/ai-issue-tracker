@@ -12,8 +12,8 @@ Use the `ait` CLI as the source of truth for repo-local planning. Prefer command
 When asked to plan work:
 
 1. Run `ait epic list` to inspect existing epics.
-2. Create a focused epic with `ait epic create <title>` when no suitable epic exists.
-3. Create small issues with `ait issue create <epic> <title>`.
+2. Create a focused epic with `ait epic create <title> --summary <text>` when no suitable epic exists.
+3. Create small issues with `ait issue create <epic> <title> --summary <text> --acceptance <text>`.
 4. Add dependencies with `--depends <issue-id>` during creation or `ait issue depend <issue-id> <dependency-id>` afterward.
 5. Run `ait validate` before handing work back.
 
@@ -28,6 +28,27 @@ When finishing work:
 1. Update relevant issue notes only when useful for future agents.
 2. Mark completed work with `ait issue status <issue-id> done`, or `review` when human review is still needed.
 3. Run `ait validate`.
+
+## Command Reference
+
+Use `ait help` for the latest command list when uncertain.
+
+```sh
+ait epic create <title> --summary <text>
+ait epic list
+ait epic show <epic>
+ait issue create <epic> <title> --summary <text> --acceptance <text> [--depends <issue-id> ...]
+ait issue list [--epic <epic>]
+ait issue show <issue-id>
+ait issue status <issue-id> <status>
+ait issue depend <issue-id> <dependency-id>
+ait skill init [--path <skills-dir>] [--force]
+ait next
+ait validate
+ait graph
+```
+
+Use `ait next` to select dependency-ready work. Use `ait graph` only when a dependency diagram is useful.
 
 ## Rules
 

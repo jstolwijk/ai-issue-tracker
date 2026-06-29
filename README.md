@@ -11,11 +11,25 @@ issues/
     002-second-task.md
 ```
 
+## Install
+
+From this repository:
+
+```sh
+cargo install --path .
+```
+
+Then run the CLI as `ait`:
+
+```sh
+ait validate
+```
+
 ## Commands
 
 ```sh
-cargo run -- epic create "Authentication"
-cargo run -- issue create authentication "Build login form"
+cargo run -- epic create "Authentication" --summary "Login, signup, recovery, and sessions."
+cargo run -- issue create authentication "Build login form" --summary "Create the login UI and validation." --acceptance "User can enter email and password. Invalid input shows validation errors."
 cargo run -- issue list
 cargo run -- issue status authentication/001-build-login-form in_progress
 cargo run -- issue depend authentication/002-wire-session authentication/001-build-login-form
@@ -24,7 +38,7 @@ cargo run -- next
 cargo run -- validate
 ```
 
-After installing the binary, replace `cargo run --` with `ait`.
+When installed, replace `cargo run --` with `ait`.
 
 ## File Format
 
@@ -38,6 +52,10 @@ status: active
 ---
 
 # Authentication
+
+## Summary
+
+Login, signup, recovery, and sessions.
 ```
 
 Issues live in `issues/<epic>/<number>-<slug>.md`.
@@ -53,6 +71,15 @@ depends_on: []
 ---
 
 # Build login form
+
+## Summary
+
+Create the login UI and validation.
+
+## Acceptance Criteria
+
+- User can enter email and password.
+- Invalid input shows validation errors.
 ```
 
 Dependencies are issue IDs, for example `authentication/001-build-login-form`.

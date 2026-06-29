@@ -71,8 +71,8 @@ fn run_skill(args: &[String], root: &Path) -> AitResult<()> {
 fn run_epic(args: &[String], root: &Path) -> AitResult<()> {
     match args.first().map(String::as_str) {
         Some("create") => {
-            let title = require_joined(args, 1, "epic create <title>")?;
-            cmd_epic_create(root, &title)
+            let create_args = parse_epic_create_tail(&args[1..])?;
+            cmd_epic_create(root, &create_args)
         }
         Some("list") => cmd_epic_list(root),
         Some("show") => {
@@ -91,15 +91,10 @@ fn run_issue(args: &[String], root: &Path) -> AitResult<()> {
             let epic = require_arg(
                 args,
                 1,
-                "issue create <epic> <title> [--depends <issue-id> ...]",
+                "issue create <epic> <title> --summary <text> --acceptance <text> [--depends <issue-id> ...]",
             )?;
-            let (title_parts, depends_on) = parse_issue_create_tail(&args[2..])?;
-            if title_parts.is_empty() {
-                return Err(AitError::Message(
-                    "usage: ait issue create <epic> <title> [--depends <issue-id> ...]".to_string(),
-                ));
-            }
-            cmd_issue_create(root, epic, &title_parts.join(" "), depends_on)
+            let create_args = parse_issue_create_tail(&args[2..])?;
+            cmd_issue_create(root, epic, &create_args)
         }
         Some("list") => {
             let epic = optional_flag_value(args, "--epic")?;
@@ -125,8 +120,8 @@ fn run_issue(args: &[String], root: &Path) -> AitResult<()> {
     }
 }
 
-fn cmd_epic_create(root: &Path, title: &str) -> AitResult<()> {
-    let id = slugify(title)?;
+fn cmd_epic_create(root: &Path, args: &EpicCreateArgs) -> AitResult<()> {
+    let id = slugify(&args.title)?;
     let dir = root.join(ISSUES_DIR).join(&id);
     let path = dir.join(EPIC_FILE);
     if path.exists() {
@@ -135,9 +130,10 @@ fn cmd_epic_create(root: &Path, title: &str) -> AitResult<()> {
 
     fs::create_dir_all(&dir)?;
     let body = format!(
-        "---\nid: {id}\ntitle: {}\nstatus: active\n---\n\n# {}\n\n## Summary\n\n\n## Goals\n\n- \n",
-        clean_scalar(title),
-        title
+        "---\nid: {id}\ntitle: {}\nstatus: active\n---\n\n# {}\n\n## Summary\n\n{}\n\n## Goals\n\n- \n",
+        clean_scalar(&args.title),
+        args.title,
+        args.summary
     );
     fs::write(&path, body)?;
     println!("created epic {id}");
@@ -167,18 +163,13 @@ fn cmd_epic_show(root: &Path, id: &str) -> AitResult<()> {
     Ok(())
 }
 
-fn cmd_issue_create(
-    root: &Path,
-    epic_id: &str,
-    title: &str,
-    depends_on: Vec<String>,
-) -> AitResult<()> {
+fn cmd_issue_create(root: &Path, epic_id: &str, args: &IssueCreateArgs) -> AitResult<()> {
     let store = Store::load(root)?;
     if !store.epics.contains_key(epic_id) {
         return Err(AitError::Message(format!("epic '{epic_id}' not found")));
     }
 
-    let slug = slugify(title)?;
+    let slug = slugify(&args.title)?;
     let next_number = store
         .issues
         .values()
@@ -193,7 +184,7 @@ fn cmd_issue_create(
     if path.exists() {
         return Err(AitError::Message(format!("issue '{id}' already exists")));
     }
-    for dependency in &depends_on {
+    for dependency in &args.depends_on {
         if dependency == &id {
             return Err(AitError::Message(
                 "an issue cannot depend on itself".to_string(),
@@ -206,9 +197,19 @@ fn cmd_issue_create(
         }
     }
 
-    let frontmatter = issue_frontmatter(&id, epic_id, next_number, title, "todo", &depends_on);
+    let frontmatter = issue_frontmatter(
+        &id,
+        epic_id,
+        next_number,
+        &args.title,
+        "todo",
+        &args.depends_on,
+    );
     let body = format!(
-        "{frontmatter}\n# {title}\n\n## Summary\n\n\n## Acceptance Criteria\n\n- \n\n## Notes\n\n"
+        "{frontmatter}\n# {}\n\n## Summary\n\n{}\n\n## Acceptance Criteria\n\n{}\n\n## Notes\n\n",
+        args.title,
+        args.summary,
+        format_acceptance_criteria(&args.acceptance)
     );
     fs::write(&path, body)?;
     println!("created issue {id}");
@@ -402,33 +403,166 @@ fn format_list(key: &str, values: &[String]) -> String {
     }
 }
 
-fn parse_issue_create_tail(args: &[String]) -> AitResult<(Vec<String>, Vec<String>)> {
+#[derive(Debug)]
+struct EpicCreateArgs {
+    title: String,
+    summary: String,
+}
+
+#[derive(Debug)]
+struct IssueCreateArgs {
+    title: String,
+    summary: String,
+    acceptance: String,
+    depends_on: Vec<String>,
+}
+
+fn parse_epic_create_tail(args: &[String]) -> AitResult<EpicCreateArgs> {
     let mut title_parts = Vec::new();
+    let mut summary = None;
+    let mut index = 0;
+
+    while index < args.len() {
+        match args[index].as_str() {
+            "--summary" | "-s" => {
+                let (value, next_index) = collect_flag_text(args, index + 1, "--summary")?;
+                summary = Some(value);
+                index = next_index;
+            }
+            token if token.starts_with('-') => {
+                return Err(AitError::Message(format!(
+                    "unknown argument '{token}' for epic create"
+                )));
+            }
+            _ => {
+                title_parts.push(args[index].clone());
+                index += 1;
+            }
+        }
+    }
+
+    if title_parts.is_empty() {
+        return Err(AitError::Message(
+            "usage: ait epic create <title> --summary <text>".to_string(),
+        ));
+    }
+
+    let Some(summary) = summary else {
+        return Err(AitError::Message(
+            "missing required --summary <text> for epic create".to_string(),
+        ));
+    };
+
+    Ok(EpicCreateArgs {
+        title: title_parts.join(" "),
+        summary,
+    })
+}
+
+fn parse_issue_create_tail(args: &[String]) -> AitResult<IssueCreateArgs> {
+    let mut title_parts = Vec::new();
+    let mut summary = None;
+    let mut acceptance = None;
     let mut depends_on = Vec::new();
     let mut index = 0;
     while index < args.len() {
-        if args[index] == "--depends" || args[index] == "-d" {
-            index += 1;
-            if index >= args.len() {
-                return Err(AitError::Message(
-                    "--depends requires at least one issue id".to_string(),
-                ));
+        match args[index].as_str() {
+            "--summary" | "-s" => {
+                let (value, next_index) = collect_flag_text(args, index + 1, "--summary")?;
+                summary = Some(value);
+                index = next_index;
             }
-            while index < args.len() && !args[index].starts_with('-') {
-                for dep in args[index].split(',') {
-                    let dep = dep.trim();
-                    if !dep.is_empty() {
-                        depends_on.push(dep.to_string());
+            "--acceptance" | "-a" => {
+                let (value, next_index) = collect_flag_text(args, index + 1, "--acceptance")?;
+                acceptance = Some(value);
+                index = next_index;
+            }
+            "--depends" | "-d" => {
+                let (values, next_index) = collect_flag_values(args, index + 1, "--depends")?;
+                for value in values {
+                    for dependency in value.split(',') {
+                        let dependency = dependency.trim();
+                        if !dependency.is_empty() {
+                            depends_on.push(dependency.to_string());
+                        }
                     }
                 }
+                index = next_index;
+            }
+            token if token.starts_with('-') => {
+                return Err(AitError::Message(format!(
+                    "unknown argument '{token}' for issue create"
+                )));
+            }
+            _ => {
+                title_parts.push(args[index].clone());
                 index += 1;
             }
-        } else {
-            title_parts.push(args[index].clone());
-            index += 1;
         }
     }
-    Ok((title_parts, depends_on))
+
+    if title_parts.is_empty() {
+        return Err(AitError::Message(
+            "usage: ait issue create <epic> <title> --summary <text> --acceptance <text> [--depends <issue-id> ...]".to_string(),
+        ));
+    }
+
+    let Some(summary) = summary else {
+        return Err(AitError::Message(
+            "missing required --summary <text> for issue create".to_string(),
+        ));
+    };
+    let Some(acceptance) = acceptance else {
+        return Err(AitError::Message(
+            "missing required --acceptance <text> for issue create".to_string(),
+        ));
+    };
+
+    Ok(IssueCreateArgs {
+        title: title_parts.join(" "),
+        summary,
+        acceptance,
+        depends_on,
+    })
+}
+
+fn collect_flag_text(args: &[String], start: usize, flag: &str) -> AitResult<(String, usize)> {
+    let (values, next_index) = collect_flag_values(args, start, flag)?;
+    Ok((values.join(" "), next_index))
+}
+
+fn collect_flag_values(
+    args: &[String],
+    start: usize,
+    flag: &str,
+) -> AitResult<(Vec<String>, usize)> {
+    if start >= args.len() || args[start].starts_with('-') {
+        return Err(AitError::Message(format!("{flag} requires a value")));
+    }
+
+    let mut values = Vec::new();
+    let mut index = start;
+    while index < args.len() && !args[index].starts_with('-') {
+        values.push(args[index].clone());
+        index += 1;
+    }
+    Ok((values, index))
+}
+
+fn format_acceptance_criteria(acceptance: &str) -> String {
+    acceptance
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            if line.starts_with("- ") {
+                line.to_string()
+            } else {
+                format!("- {line}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[derive(Debug)]
@@ -517,21 +651,14 @@ fn require_arg<'a>(args: &'a [String], index: usize, usage: &str) -> AitResult<&
         .ok_or_else(|| AitError::Message(format!("usage: ait {usage}")))
 }
 
-fn require_joined(args: &[String], start: usize, usage: &str) -> AitResult<String> {
-    if args.len() <= start {
-        return Err(AitError::Message(format!("usage: ait {usage}")));
-    }
-    Ok(args[start..].join(" "))
-}
-
 fn print_help() {
     println!(
         "ait - git-native issue tracker for AI agents\n\n\
 Usage:\n  \
-ait epic create <title>\n  \
+ait epic create <title> --summary <text>\n  \
 ait epic list\n  \
 ait epic show <epic>\n  \
-ait issue create <epic> <title> [--depends <issue-id> ...]\n  \
+ait issue create <epic> <title> --summary <text> --acceptance <text> [--depends <issue-id> ...]\n  \
 ait issue list [--epic <epic>]\n  \
 ait issue show <issue-id>\n  \
 ait issue status <issue-id> <status>\n  \
@@ -562,8 +689,8 @@ Use the `ait` CLI as the source of truth for repo-local planning. Prefer command
 When asked to plan work:
 
 1. Run `ait epic list` to inspect existing epics.
-2. Create a focused epic with `ait epic create <title>` when no suitable epic exists.
-3. Create small issues with `ait issue create <epic> <title>`.
+2. Create a focused epic with `ait epic create <title> --summary <text>` when no suitable epic exists.
+3. Create small issues with `ait issue create <epic> <title> --summary <text> --acceptance <text>`.
 4. Add dependencies with `--depends <issue-id>` during creation or `ait issue depend <issue-id> <dependency-id>` afterward.
 5. Run `ait validate` before handing work back.
 
@@ -578,6 +705,27 @@ When finishing work:
 1. Update relevant issue notes only when useful for future agents.
 2. Mark completed work with `ait issue status <issue-id> done`, or `review` when human review is still needed.
 3. Run `ait validate`.
+
+## Command Reference
+
+Use `ait help` for the latest command list when uncertain.
+
+```sh
+ait epic create <title> --summary <text>
+ait epic list
+ait epic show <epic>
+ait issue create <epic> <title> --summary <text> --acceptance <text> [--depends <issue-id> ...]
+ait issue list [--epic <epic>]
+ait issue show <issue-id>
+ait issue status <issue-id> <status>
+ait issue depend <issue-id> <dependency-id>
+ait skill init [--path <skills-dir>] [--force]
+ait next
+ait validate
+ait graph
+```
+
+Use `ait next` to select dependency-ready work. Use `ait graph` only when a dependency diagram is useful.
 
 ## Rules
 
@@ -1152,28 +1300,68 @@ mod tests {
     #[test]
     fn creates_epic_and_issue() {
         let root = temp_root("creates_epic_and_issue");
-        run(
-            vec!["epic".into(), "create".into(), "Authentication".into()],
-            root.clone(),
-        )
-        .unwrap();
-        run(
-            vec![
-                "issue".into(),
-                "create".into(),
-                "authentication".into(),
-                "Login".into(),
-                "Form".into(),
-            ],
-            root.clone(),
-        )
-        .unwrap();
+        create_epic(&root, "Authentication");
+        create_issue(
+            &root,
+            "authentication",
+            "Login Form",
+            "Build the form.",
+            "Form works.",
+        );
 
         let issue_path = root.join("issues/authentication/001-login-form.md");
         let issue = fs::read_to_string(issue_path).unwrap();
         assert!(issue.contains("id: authentication/001-login-form"));
         assert!(issue.contains("status: todo"));
+        assert!(issue.contains("Build the form."));
+        assert!(issue.contains("- Form works."));
         assert!(validate_store(&Store::load(&root).unwrap()).is_empty());
+
+        remove_temp_root(root);
+    }
+
+    #[test]
+    fn create_requires_epic_summary_and_issue_details() {
+        let root = temp_root("create_requires_epic_summary_and_issue_details");
+        let epic_err = run(
+            vec!["epic".into(), "create".into(), "Authentication".into()],
+            root.clone(),
+        )
+        .unwrap_err();
+        assert!(epic_err.to_string().contains("missing required --summary"));
+
+        create_epic(&root, "Authentication");
+
+        let summary_err = run(
+            vec![
+                "issue".into(),
+                "create".into(),
+                "authentication".into(),
+                "Login".into(),
+            ],
+            root.clone(),
+        )
+        .unwrap_err();
+        assert!(summary_err
+            .to_string()
+            .contains("missing required --summary"));
+
+        let acceptance_err = run(
+            vec![
+                "issue".into(),
+                "create".into(),
+                "authentication".into(),
+                "Login".into(),
+                "--summary".into(),
+                "Build".into(),
+                "login".into(),
+            ],
+            root.clone(),
+        )
+        .unwrap_err();
+        assert!(acceptance_err
+            .to_string()
+            .contains("missing required --acceptance"));
 
         remove_temp_root(root);
     }
@@ -1181,17 +1369,19 @@ mod tests {
     #[test]
     fn create_rejects_missing_dependency() {
         let root = temp_root("create_rejects_missing_dependency");
-        run(
-            vec!["epic".into(), "create".into(), "Core".into()],
-            root.clone(),
-        )
-        .unwrap();
+        create_epic(&root, "Core");
         let err = run(
             vec![
                 "issue".into(),
                 "create".into(),
                 "core".into(),
                 "Second".into(),
+                "--summary".into(),
+                "Do".into(),
+                "second".into(),
+                "--acceptance".into(),
+                "Second".into(),
+                "works".into(),
                 "--depends".into(),
                 "core/999-missing".into(),
             ],
@@ -1209,27 +1399,20 @@ mod tests {
     #[test]
     fn next_excludes_open_dependency() {
         let root = temp_root("next_excludes_open_dependency");
-        run(
-            vec!["epic".into(), "create".into(), "Core".into()],
-            root.clone(),
-        )
-        .unwrap();
-        run(
-            vec![
-                "issue".into(),
-                "create".into(),
-                "core".into(),
-                "First".into(),
-            ],
-            root.clone(),
-        )
-        .unwrap();
+        create_epic(&root, "Core");
+        create_issue(&root, "core", "First", "Do first.", "First works.");
         run(
             vec![
                 "issue".into(),
                 "create".into(),
                 "core".into(),
                 "Second".into(),
+                "--summary".into(),
+                "Do".into(),
+                "second.".into(),
+                "--acceptance".into(),
+                "Second".into(),
+                "works.".into(),
                 "--depends".into(),
                 "core/001-first".into(),
             ],
@@ -1294,5 +1477,36 @@ mod tests {
 
     fn remove_temp_root(root: PathBuf) {
         fs::remove_dir_all(root).unwrap();
+    }
+
+    fn create_epic(root: &Path, title: &str) {
+        run(
+            vec![
+                "epic".into(),
+                "create".into(),
+                title.into(),
+                "--summary".into(),
+                format!("Summary for {title}."),
+            ],
+            root.to_path_buf(),
+        )
+        .unwrap();
+    }
+
+    fn create_issue(root: &Path, epic: &str, title: &str, summary: &str, acceptance: &str) {
+        run(
+            vec![
+                "issue".into(),
+                "create".into(),
+                epic.into(),
+                title.into(),
+                "--summary".into(),
+                summary.into(),
+                "--acceptance".into(),
+                acceptance.into(),
+            ],
+            root.to_path_buf(),
+        )
+        .unwrap();
     }
 }
