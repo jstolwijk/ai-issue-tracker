@@ -1,0 +1,3 @@
+display_name: AI Issue Tracker
+short_description: Manage repo-local epics and issues with the ait CLI.
+default_prompt: Use the ai-issue-tracker skill to plan, select, update, or validate work with ait.

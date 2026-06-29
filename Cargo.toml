@@ -1,0 +1,14 @@
+[package]
+name = "ai-issue-tracker"
+version = "0.1.0"
+edition = "2021"
+description = "A git-native issue tracker for AI agents and humans."
+license = "MIT"
+
+[[bin]]
+name = "ait"
+path = "src/main.rs"
+
+[profile.release]
+lto = true
+strip = true
