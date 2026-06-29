@@ -423,21 +423,19 @@ fn parse_epic_create_tail(args: &[String]) -> AitResult<EpicCreateArgs> {
     let mut index = 0;
 
     while index < args.len() {
-        match args[index].as_str() {
-            "--summary" | "-s" => {
-                let (value, next_index) = collect_flag_text(args, index + 1, "--summary")?;
-                summary = Some(value);
-                index = next_index;
-            }
-            token if token.starts_with('-') => {
-                return Err(AitError::Message(format!(
-                    "unknown argument '{token}' for epic create"
-                )));
-            }
-            _ => {
-                title_parts.push(args[index].clone());
-                index += 1;
-            }
+        let token = args[index].as_str();
+        if let Some(inline_value) = flag_value(token, "--summary", "-s") {
+            let (value, next_index) =
+                collect_flag_text(args, index + 1, "--summary", inline_value)?;
+            summary = Some(value);
+            index = next_index;
+        } else if token.starts_with('-') {
+            return Err(AitError::Message(format!(
+                "unknown argument '{token}' for epic create"
+            )));
+        } else {
+            title_parts.push(args[index].clone());
+            index += 1;
         }
     }
 
@@ -466,38 +464,36 @@ fn parse_issue_create_tail(args: &[String]) -> AitResult<IssueCreateArgs> {
     let mut depends_on = Vec::new();
     let mut index = 0;
     while index < args.len() {
-        match args[index].as_str() {
-            "--summary" | "-s" => {
-                let (value, next_index) = collect_flag_text(args, index + 1, "--summary")?;
-                summary = Some(value);
-                index = next_index;
-            }
-            "--acceptance" | "-a" => {
-                let (value, next_index) = collect_flag_text(args, index + 1, "--acceptance")?;
-                acceptance = Some(value);
-                index = next_index;
-            }
-            "--depends" | "-d" => {
-                let (values, next_index) = collect_flag_values(args, index + 1, "--depends")?;
-                for value in values {
-                    for dependency in value.split(',') {
-                        let dependency = dependency.trim();
-                        if !dependency.is_empty() {
-                            depends_on.push(dependency.to_string());
-                        }
+        let token = args[index].as_str();
+        if let Some(inline_value) = flag_value(token, "--summary", "-s") {
+            let (value, next_index) =
+                collect_flag_text(args, index + 1, "--summary", inline_value)?;
+            summary = Some(value);
+            index = next_index;
+        } else if let Some(inline_value) = flag_value(token, "--acceptance", "-a") {
+            let (value, next_index) =
+                collect_flag_text(args, index + 1, "--acceptance", inline_value)?;
+            acceptance = Some(value);
+            index = next_index;
+        } else if let Some(inline_value) = flag_value(token, "--depends", "-d") {
+            let (values, next_index) =
+                collect_flag_values(args, index + 1, "--depends", inline_value)?;
+            for value in values {
+                for dependency in value.split(',') {
+                    let dependency = dependency.trim();
+                    if !dependency.is_empty() {
+                        depends_on.push(dependency.to_string());
                     }
                 }
-                index = next_index;
             }
-            token if token.starts_with('-') => {
-                return Err(AitError::Message(format!(
-                    "unknown argument '{token}' for issue create"
-                )));
-            }
-            _ => {
-                title_parts.push(args[index].clone());
-                index += 1;
-            }
+            index = next_index;
+        } else if token.starts_with('-') {
+            return Err(AitError::Message(format!(
+                "unknown argument '{token}' for issue create"
+            )));
+        } else {
+            title_parts.push(args[index].clone());
+            index += 1;
         }
     }
 
@@ -526,8 +522,36 @@ fn parse_issue_create_tail(args: &[String]) -> AitResult<IssueCreateArgs> {
     })
 }
 
-fn collect_flag_text(args: &[String], start: usize, flag: &str) -> AitResult<(String, usize)> {
-    let (values, next_index) = collect_flag_values(args, start, flag)?;
+fn flag_value(token: &str, long: &str, short: &str) -> Option<Option<String>> {
+    if token == long || token == short {
+        return Some(None);
+    }
+
+    token
+        .strip_prefix(&format!("{long}="))
+        .or_else(|| token.strip_prefix(&format!("{short}=")))
+        .map(|value| Some(value.to_string()))
+}
+
+fn is_create_flag_token(token: &str) -> bool {
+    matches!(
+        token,
+        "--summary" | "-s" | "--acceptance" | "-a" | "--depends" | "-d"
+    ) || token.starts_with("--summary=")
+        || token.starts_with("-s=")
+        || token.starts_with("--acceptance=")
+        || token.starts_with("-a=")
+        || token.starts_with("--depends=")
+        || token.starts_with("-d=")
+}
+
+fn collect_flag_text(
+    args: &[String],
+    start: usize,
+    flag: &str,
+    inline_value: Option<String>,
+) -> AitResult<(String, usize)> {
+    let (values, next_index) = collect_flag_values(args, start, flag, inline_value)?;
     Ok((values.join(" "), next_index))
 }
 
@@ -535,14 +559,23 @@ fn collect_flag_values(
     args: &[String],
     start: usize,
     flag: &str,
+    inline_value: Option<String>,
 ) -> AitResult<(Vec<String>, usize)> {
-    if start >= args.len() || args[start].starts_with('-') {
+    let mut values = Vec::new();
+    let mut index = start;
+
+    if let Some(value) = inline_value {
+        if value.is_empty() {
+            return Err(AitError::Message(format!("{flag} requires a value")));
+        }
+        values.push(value);
+    }
+
+    if values.is_empty() && (start >= args.len() || is_create_flag_token(&args[start])) {
         return Err(AitError::Message(format!("{flag} requires a value")));
     }
 
-    let mut values = Vec::new();
-    let mut index = start;
-    while index < args.len() && !args[index].starts_with('-') {
+    while index < args.len() && !is_create_flag_token(&args[index]) {
         values.push(args[index].clone());
         index += 1;
     }
@@ -1362,6 +1395,70 @@ mod tests {
         assert!(acceptance_err
             .to_string()
             .contains("missing required --acceptance"));
+
+        remove_temp_root(root);
+    }
+
+    #[test]
+    fn create_accepts_inline_flags_and_markdown_bullet_values() {
+        let root = temp_root("create_accepts_inline_flags_and_markdown_bullet_values");
+        run(
+            vec![
+                "epic".into(),
+                "create".into(),
+                "Migration".into(),
+                "--summary=Move".into(),
+                "old".into(),
+                "issues".into(),
+                "into".into(),
+                "ait.".into(),
+            ],
+            root.clone(),
+        )
+        .unwrap();
+        run(
+            vec![
+                "issue".into(),
+                "create".into(),
+                "migration".into(),
+                "Import old issues".into(),
+                "--summary=Convert".into(),
+                "legacy".into(),
+                "Markdown".into(),
+                "issues.".into(),
+                "--acceptance=- Existing bullet survives\n- Second bullet survives".into(),
+            ],
+            root.clone(),
+        )
+        .unwrap();
+        run(
+            vec![
+                "issue".into(),
+                "create".into(),
+                "migration".into(),
+                "Validate imported issues".into(),
+                "--summary".into(),
+                "- Summary can begin with a Markdown bullet".into(),
+                "--acceptance".into(),
+                "- Acceptance can begin with a Markdown bullet".into(),
+                "--depends=migration/001-import-old-issues".into(),
+            ],
+            root.clone(),
+        )
+        .unwrap();
+
+        let first =
+            fs::read_to_string(root.join("issues/migration/001-import-old-issues.md")).unwrap();
+        assert!(first.contains("- Existing bullet survives"));
+        assert!(first.contains("- Second bullet survives"));
+
+        let store = Store::load(&root).unwrap();
+        let second = store
+            .issues
+            .get("migration/002-validate-imported-issues")
+            .unwrap();
+        assert_eq!(second.depends_on, vec!["migration/001-import-old-issues"]);
+        assert!(validate_store(&store).is_empty());
 
         remove_temp_root(root);
     }

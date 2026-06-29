@@ -40,6 +40,13 @@ cargo run -- validate
 
 When installed, replace `cargo run --` with `ait`.
 
+For scripted imports or Markdown bullet text, flags also accept attached values:
+
+```sh
+ait issue create authentication "Build login form" --summary="Create the login UI." --acceptance="- Email validation works.
+- Password validation works."
+```
+
 ## File Format
 
 Epics live in `issues/<epic>/EPIC.md`.
